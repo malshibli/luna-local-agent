@@ -1,5 +1,5 @@
 import {THREE as T} from './vendor/luna-three.js';
-import { setupFan } from './dragon-fan-panel.js';
+import { setupFan } from './dragon-fan-panel.js?v=310';
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(38,1,.1,100);
 const renderer=new T.WebGLRenderer({antialias:true,alpha:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(renderer.domElement);
 const dragon=new T.Group();scene.add(dragon);camera.position.set(0,1.7,7.4);camera.lookAt(0,1.45,0);
