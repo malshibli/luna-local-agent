@@ -2,6 +2,8 @@ import json, os, subprocess, time, urllib.request
 from pathlib import Path
 model=os.environ.get("LUNA_MODEL","qwen2.5:1.5b")
 p=subprocess.Popen(["ollama","serve"])
+voice=subprocess.Popen(["python","/opt/kokoro-reader/server/kokoro_server.py"],env=dict(os.environ,KOKORO_HOST="127.0.0.1",KOKORO_DEVICE="cpu"))
+gateway=subprocess.Popen(["python","railway_gateway.py"])
 try:
     for i in range(90):
         if p.poll() is not None: raise RuntimeError("Ollama exited")
@@ -18,4 +20,6 @@ try:
     print("Model installed; launching original Luna",flush=True)
     raise SystemExit(subprocess.call(["python","main.py","--web"]))
 finally:
+    gateway.terminate()
+    voice.terminate()
     p.terminate()
