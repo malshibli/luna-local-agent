@@ -98,10 +98,12 @@ async def demo(req):
         async with busy:
             last=time.monotonic()
             try:
-                async with req.app["client"].post("http://127.0.0.1:11434/v1/chat/completions",json={"model":os.environ.get("LUNA_MODEL","qwen2.5:1.5b"),"messages":[{"role":"system","content":"You are Luna, a friendly public demonstration AI. Answer briefly. You have no tools or personal memory."},{"role":"user","content":msg}],"max_tokens":100,"stream":False},timeout=ClientTimeout(total=60)) as r:
+                async with req.app["client"].post("http://127.0.0.1:11434/v1/chat/completions",json={"model":os.environ.get("LUNA_MODEL","qwen2.5:1.5b"),"messages":[{"role":"system","content":"You are Luna, a friendly public demonstration AI. Answer briefly. You have no tools or personal memory."},{"role":"user","content":msg}],"max_tokens":100,"stream":False},timeout=ClientTimeout(total=120)) as r:
                     r.raise_for_status(); j=await r.json()
                     return web.json_response({"reply":j["choices"][0]["message"]["content"]})
-            except Exception: return web.json_response({"error":"Model unavailable"},status=503)
+            except Exception as e:
+                print("Qwen request failed:",type(e).__name__,str(e)[:240],flush=True)
+                return web.json_response({"error":"Model unavailable; please retry"},status=503)
     if path.startswith("/demo/portrait/") and req.method=="GET":
         rel=path[len("/demo/portrait/"):]
         if rel=="events":
