@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 p=argparse.ArgumentParser()
 p.add_argument("--fan-ip",required=True,help="Private IPv4 address of your fan")
 p.add_argument("--port",type=int,default=8788)
+p.add_argument("--fps",type=int,choices=(15,20),default=20)
 args=p.parse_args()
 ip=ipaddress.ip_address(args.fan_ip)
 if ip.version!=4 or not (ip.is_private or ip.is_link_local) or ip.is_loopback or ip.is_unspecified: p.error("Use a private fan IPv4 address")
@@ -18,7 +19,7 @@ spec.loader.exec_module(fan)
 fan.config=None
 fan.logbook=None
 original_setting=fan._setting
-fan._setting=lambda key,default: {"ip":str(ip),"fps":15}.get(key,default)
+fan._setting=lambda key,default: {"ip":str(ip),"fps":args.fps}.get(key,default)
 # Accept only the selected device, including on a shared LAN.
 fan._local=lambda address:address==str(ip)
 # Avoid unrelated broadcast discovery: announce only to the chosen device.
@@ -46,6 +47,7 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if self.command=="GET" and path=="/demo/portrait/fan/status":
             s=fan.status()
+            s["handshake"]={"tcp_connected":s["connected"],"model_reported":bool(s["type"]),"cast_ack":fan._s.cast_ok.is_set() and s["casting"],"target_fps":args.fps}
             if s.get("geometry",{} ) and s["geometry"].get("support")!="jpeg":s["connected"]=False;s["error"]="Legacy live frame format unverified"
             return self.js(200,s)
         if self.command=="POST" and path=="/demo/portrait/fan/frame":
@@ -60,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
         # Cloud API is limited to the already public, rate-limited demo.
         if self.command=="GET" and path=="/":
             html=(ROOT/"portrait"/"viewer"/"dragon-v2.html").read_text(encoding="utf-8")
-            html=html.replace("dragon.html?fan=1&amp;v=300","dragon.html?fan=1&amp;native=local&amp;v=300")
+            html=html.replace("dragon.html?fan=1&amp;v=310","dragon.html?fan=1&amp;native=local&amp;v=310")
             return self.send(200,html.encode(),"text/html; charset=utf-8")
         if self.command=="POST" and path in ("/demo/say","/demo/voice"):
             if self.headers.get("Origin")!="http://"+self.headers.get("Host"):return self.js(403,{"error":"Origin required"})
