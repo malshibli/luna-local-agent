@@ -50,20 +50,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.js(200,s)
         if self.command=="POST" and path=="/demo/portrait/fan/frame":
             if self.headers.get("Origin")!="http://"+self.headers.get("Host"):return self.js(403,{"error":"Origin required"})
-            n=int(self.headers.get("Content-Length","0"))
+            try:n=int(self.headers.get("Content-Length","0"))
+            except ValueError:return self.js(400,{"error":"Invalid length"})
             if not 4<=n<=fan.MAX_JPEG:return self.js(413,{"error":"Invalid frame size"})
             s=fan.status()
             if not s["connected"] or not s.get("geometry") or s["geometry"]["support"]!="jpeg":return self.js(409,{"error":"No compatible connected fan"})
             ok,active=fan.push(self.rfile.read(n),self.headers.get("X-Fan-Sender","")[:64])
             return self.js(200 if ok else 400,{"ok":ok,"active":active})
+        # Cloud API is limited to the already public, rate-limited demo.
         if self.command=="GET" and path=="/":
-            self.send_response(302);self.send_header("Location","/demo/portrait/dragon.html?native=local&fan=1");self.end_headers();return
+            html=(ROOT/"portrait"/"viewer"/"dragon-v2.html").read_text(encoding="utf-8")
+            html=html.replace("dragon.html?fan=1&amp;v=300","dragon.html?fan=1&amp;native=local&amp;v=300")
+            return self.send(200,html.encode(),"text/html; charset=utf-8")
+        if self.command=="POST" and path in ("/demo/say","/demo/voice"):
+            if self.headers.get("Origin")!="http://"+self.headers.get("Host"):return self.js(403,{"error":"Origin required"})
+            try:n=int(self.headers.get("Content-Length","0"))
+            except ValueError:return self.js(400,{"error":"Invalid length"})
+            if not 1<=n<=4096:return self.js(413,{"error":"Invalid message size"})
+            request=urllib.request.Request(UP+path,data=self.rfile.read(n),headers={"Content-Type":"application/json","Origin":UP},method="POST")
+            try:
+                with urllib.request.urlopen(request,timeout=130) as res:
+                    return self.send(res.status,res.read(8000000),res.headers.get("Content-Type","application/json"))
+            except urllib.error.HTTPError as e:
+                return self.send(e.code,e.read(4096),e.headers.get("Content-Type","application/json"))
+            except (urllib.error.URLError,TimeoutError):return self.js(502,{"error":"Cloud AI unavailable"})
         if self.command!="GET" or not path.startswith("/demo/portrait/"):return self.js(404,{"error":"Not found"})
-        # Same-origin rendering without exposing the LAN protocol to the cloud.
-        try:
-            with urllib.request.urlopen(UP+self.path,timeout=20) as res:
-                self.send(res.status,res.read(30*1024*1024),res.headers.get("Content-Type","application/octet-stream"))
-        except (urllib.error.URLError,TimeoutError):self.js(502,{"error":"Cloud assets unavailable"})
+        # Serve the checked-out local renderer; no cross-origin private-network requests.
+        import mimetypes
+        from urllib.parse import unquote
+        rel=unquote(path[len("/demo/portrait/"):])
+        base=(ROOT/"portrait"/"viewer").resolve()
+        file=(base/rel).resolve()
+        if not file.is_relative_to(base) or not file.is_file() or file.suffix.lower() not in (".html",".js",".css",".json",".wasm",".png",".jpg",".webp"):return self.js(404,{"error":"Not found"})
+        return self.send(200,file.read_bytes(),"text/javascript" if file.suffix==".js" else mimetypes.guess_type(str(file))[0] or "application/octet-stream")
     do_GET=handle_request
     do_POST=handle_request
 if not fan.start():sys.exit("Could not start native fan listener on TCP 6666")
