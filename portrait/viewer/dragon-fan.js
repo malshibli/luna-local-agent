@@ -51,7 +51,7 @@ void main() {
 export function createFan({ THREE, renderer, scene, cfg = {}, place, transport = null }) {
   const id = Math.random().toString(36).slice(2, 10);
   // multisampled so her edges don't stair-step on the fan
-  const src = new THREE.WebGLRenderTarget(SRC, SRC, { type: THREE.HalfFloatType, depthBuffer: true, samples: 4 });
+  const src = new THREE.WebGLRenderTarget(SRC, SRC, { type: THREE.HalfFloatType, depthBuffer: true, samples: 0 });
   src.texture.generateMipmaps = false;
   const cam = new THREE.PerspectiveCamera(22, 1, 0.05, 20);
   const mat = new THREE.ShaderMaterial({
@@ -66,7 +66,7 @@ export function createFan({ THREE, renderer, scene, cfg = {}, place, transport =
   const flat = new THREE.Scene(); flat.add(quad);
   const flatCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   let out = null, pixels = null, canvas = null, ctx = null, img = null, geo = null;
-  let status = { connected: false }, busy = false, last = 0, rest = 0, quality = 0.8, sent = 0, polled = 0;
+  let status = { connected: false }, busy = false, last = 0, rest = 0, quality = 0.72, sent = 0, polled = 0; let due=0, captured=0, missed=0, failed=0, latency=0, maxLatency=0, next=0, lastFrame=0, maxGap=0;
   const color = new THREE.Color();
   const opt = (k, d) => (cfg[k] ?? d);
 
@@ -89,19 +89,23 @@ export function createFan({ THREE, renderer, scene, cfg = {}, place, transport =
   // after the page's own render, at most fps times a second
   function update(now) {
     if (now - polled > 2000) { polled = now; poll(); }
-    if (!geo || busy || document.hidden || now < rest || now - last < 1000 / Math.max(8, Math.min(25, +opt('fps', 15) || 15))) return;
-    last = now;
+    if (!geo || document.hidden) {next=0;return;}
+    const interval=1000/Math.max(8,Math.min(20,+opt('fps',20)||20));
+    if (!next) next=now;
+    if(now<next)return;
+    const slots=1+Math.floor((now-next)/interval);next+=slots*interval;due+=slots;
+    if(busy||now<rest){missed+=slots;return;}missed+=slots-1;captured++;last=now;
     busy = true;
     let read;
     try {
       read = draw();
     } catch (e) {
       console.warn('hologram fan:', e);
-      busy = false;
-      rest = now + 5000;
+      busy = false; failed++;
+      rest = now + 500;
       return;
     }
-    read.then(encode).then(send).catch(e => { console.warn('hologram fan:', e); rest = performance.now() + 5000; })
+    read.then(encode).then(send).then(ok=>{if(ok){const end=performance.now();latency=end-last;maxLatency=Math.max(maxLatency,latency);if(lastFrame)maxGap=Math.max(maxGap,end-lastFrame);lastFrame=end;sent++;}else failed++;}).catch(e => { failed++;console.warn('hologram fan:', e); rest = performance.now() + 500; })
         .finally(() => { busy = false; });
   }
 
@@ -143,8 +147,8 @@ export function createFan({ THREE, renderer, scene, cfg = {}, place, transport =
     if (g !== geo) throw new Error('the fan changed');
     const { width: w, height: h } = g, d = img.data;
     let sum = 0;
-    for (let i = 0; i < pixels.length; i += 4) sum += 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
-    const mean = sum / (w * h), boost = +opt('gain', g.gain) || g.gain;
+    for (let i = 0; i < pixels.length; i += 16) sum += 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+    const mean = sum / Math.ceil(w * h / 4), boost = +opt('gain', g.gain) || g.gain;
     const k = mean < 1 ? 1 : Math.min(mean * boost, g.cap) / mean;
     for (let y = 0; y < h; y++) {
       const from = (h - 1 - y) * w * 4, to = y * w * 4;
@@ -159,13 +163,13 @@ export function createFan({ THREE, renderer, scene, cfg = {}, place, transport =
   const jpeg = q => new Promise(res => canvas.toBlob(res, 'image/jpeg', q));
   async function send(g) {
     let blob = await jpeg(quality);
-    while (blob && blob.size > g.max_jpeg && quality > 0.05) { quality *= 0.85; blob = await jpeg(quality); }
-    if (!blob || blob.size > g.max_jpeg) return;
-    if (blob.size < g.max_jpeg * 0.7 && quality < 0.8) quality = Math.min(0.8, quality * 1.05);   // creep back up
+    while (blob && blob.size > g.max_jpeg && quality > 0.05) { quality = Math.max(0.05,quality * Math.min(.88,Math.sqrt(g.max_jpeg/blob.size)*.92)); blob = await jpeg(quality); }
+    if (!blob || blob.size > g.max_jpeg) return false;
+    if (blob.size > g.max_jpeg*.94) quality=Math.max(.05,quality*.97); else if (blob.size < g.max_jpeg * 0.73 && quality < 0.8) quality = Math.min(0.8, quality * 1.015);   // creep back up
     const j = transport ? await transport.send(blob, g, id) : await fetch('fan/frame', { method: 'POST', body: blob, headers: { 'Content-Type': 'image/jpeg', 'X-Fan-Sender': id } }).then(r => r.json()).catch(() => ({}));
-    sent++;
     // another page has the fan (or it just left): rest a while instead of drawing for nobody
-    if (j.active === false) rest = performance.now() + 3000;
+    if (j.active === false) rest = performance.now() + 500;
+    return j.active===true;
   }
-  return { update, status: () => ({ ...status, sent, quality: +quality.toFixed(2) }) };
+  return { update, status: () => ({ ...status, sent, due, captured, missed, failed, latency, maxLatency, maxGap, quality: +quality.toFixed(3) }) };
 }
