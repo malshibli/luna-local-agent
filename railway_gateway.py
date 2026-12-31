@@ -54,11 +54,36 @@ ROOT=Path("/app/portrait").resolve()
 DEMO_HTML="""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Luna Original Demo</title><style>body{margin:0;background:#110c1d;color:#eee;font:16px system-ui}main{max-width:650px;margin:auto;padding:16px}iframe{width:100%;height:52vh;border:0;border-radius:18px;background:#20152e}form{display:flex;gap:8px}input{flex:1;min-width:0;padding:12px;border-radius:10px;border:0}button{padding:12px;border:0;border-radius:10px;background:#e07ac8;color:#161022}#reply{white-space:pre-wrap;min-height:54px}small{color:#b9a9cb}</style><main><h2>LUNA ORIGINAL</h2><small>Public demo · 3D dragon portrait · isolated Qwen conversation</small><iframe src="/demo/portrait/dragon.html" title="Luna 3D dragon"></iframe><p id=reply>Say hello to Luna.</p><form id=f><input id=q maxlength=300 required placeholder="Talk to Luna"><button>Send</button></form><p><small>No personal memory or tools. Voice synchronization is not enabled in this demo.</small></p></main><script>const state=s=>document.querySelector('iframe').contentWindow.postMessage({lunaState:s},location.origin);f.onsubmit=async e=>{e.preventDefault();let msg=q.value.trim();if(!msg)return;let b=f.querySelector('button');b.disabled=true;reply.textContent='Thinking…';state('thinking');try{let r=await fetch('/demo/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:msg})});let j=await r.json();reply.textContent=j.reply||j.error||'Unavailable';if(j.reply&&'speechSynthesis'in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(j.reply);u.onstart=()=>state('speaking');u.onend=u.onerror=()=>state('idle');speechSynthesis.speak(u)}}catch{reply.textContent='Demo unavailable'}finally{state('idle');b.disabled=false;q.value=''}};</script>"""
 last=0.0
 busy=asyncio.Lock()
+voice_busy=asyncio.Lock()
+voice_last=[0.0]
 async def demo(req):
     global last
     path=req.path
     if req.method=="GET" and path in ("/","/demo","/demo/"):
-        return web.Response(text=DEMO_HTML,content_type="text/html",headers={"Cache-Control":"no-store"})
+        return web.Response(text=(ROOT/"viewer"/"dragon-v2.html").read_text(encoding="utf-8"),content_type="text/html",headers={"Cache-Control":"no-store"})
+    if path=="/demo/voice" and req.method=="POST":
+        if req.headers.get("Origin")!="https://"+req.host or req.headers.get("Sec-Fetch-Site")=="cross-site":
+            return web.json_response({"error":"Origin refused"},status=403)
+        if req.content_length is None or req.content_length>4096:
+            return web.json_response({"error":"Message too large"},status=413)
+        try:
+            data=await req.json()
+            msg=data.get("text","")
+            if not isinstance(msg,str) or not 1<=len(msg.strip())<=500: raise ValueError()
+        except Exception:
+            return web.json_response({"error":"Invalid text"},status=400)
+        if voice_busy.locked() or time.monotonic()-voice_last[0]<5:
+            return web.json_response({"error":"Voice busy"},status=429)
+        async with voice_busy:
+            voice_last[0]=time.monotonic()
+            try:
+                async with req.app["client"].post("http://127.0.0.1:8899/tts",json={"text":msg},timeout=ClientTimeout(total=45)) as r:
+                    if r.status!=200: raise ValueError()
+                    wav=await r.read()
+                    if not wav.startswith(b"RIFF") or len(wav)>8000000: raise ValueError()
+                    return web.Response(body=wav,content_type="audio/wav",headers={"Cache-Control":"no-store"})
+            except Exception:
+                return web.json_response({"error":"Voice unavailable; use browser speech"},status=503)
     if path=="/demo/say" and req.method=="POST":
         if req.headers.get("Origin")!="https://"+req.host or req.headers.get("Sec-Fetch-Site")=="cross-site":
             return web.json_response({"error":"Origin refused"},status=403)
