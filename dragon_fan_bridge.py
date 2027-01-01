@@ -62,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
         # Cloud API is limited to the already public, rate-limited demo.
         if self.command=="GET" and path=="/":
             html=(ROOT/"portrait"/"viewer"/"dragon-v2.html").read_text(encoding="utf-8")
-            html=html.replace("dragon.html?fan=1&amp;v=310","dragon.html?fan=1&amp;native=local&amp;v=310")
+            html=html.replace("dragon.html?fan=1&amp;native=fusion&amp;v=1000","dragon.html?fan=1&amp;native=local&amp;v=1000")
             return self.send(200,html.encode(),"text/html; charset=utf-8")
         if self.command=="POST" and path in ("/demo/say","/demo/voice"):
             if self.headers.get("Origin")!="http://"+self.headers.get("Host"):return self.js(403,{"error":"Origin required"})
